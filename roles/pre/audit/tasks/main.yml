@@ -1,0 +1,34 @@
+---
+- name: Require a Debian-based system for auditd provisioning
+  ansible.builtin.assert:
+    that: ansible_facts.os_family == 'Debian'
+    fail_msg: The auditd role currently supports Debian-based nodes only.
+
+- name: Install auditd
+  ansible.builtin.apt:
+    name: auditd
+    state: present
+    update_cache: true
+
+- name: Ensure Kubernetes configuration directory exists
+  ansible.builtin.file:
+    path: /etc/kubernetes
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install audit rules
+  ansible.builtin.copy:
+    src: kubernetes.rules
+    dest: /etc/audit/rules.d/50-kubernetes.rules
+    owner: root
+    group: root
+    mode: '0640'
+  notify: Load audit rules
+
+- name: Enable and start auditd
+  ansible.builtin.service:
+    name: auditd
+    enabled: true
+    state: started

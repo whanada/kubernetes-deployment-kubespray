@@ -1,0 +1,10 @@
+# Optional example: apply zone labels to inventory hosts first. Required affinity
+# may leave replicas Pending when a zone is unavailable; test failure scenarios.
+# coredns_affinity:
+#   podAntiAffinity:
+#     preferredDuringSchedulingIgnoredDuringExecution:
+#       - weight: 100
+#         podAffinityTerm:
+#           labelSelector:
+#             matchLabels: {k8s-app: kube-dns}
+#           topologyKey: topology.kubernetes.io/zone

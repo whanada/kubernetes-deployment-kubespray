@@ -1,0 +1,6 @@
+# Override replicas and scheduling to match the available worker nodes.
+deployment:
+  replicas: 2
+service:
+  spec:
+    type: LoadBalancer

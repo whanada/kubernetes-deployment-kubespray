@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rustfs-policy-thanos-k8s
+  namespace: rustfs
+data:
+  policy.json: "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n   \
+    \   \"Effect\": \"Allow\",\n      \"Action\": [\n        \"s3:GetBucketLocation\"\
+    ,\n        \"s3:ListBucket\",\n        \"s3:ListBucketMultipartUploads\",\n  \
+    \      \"s3:GetObject\",\n        \"s3:PutObject\",\n        \"s3:DeleteObject\"\
+    ,\n        \"s3:AbortMultipartUpload\",\n        \"s3:ListMultipartUploadParts\"\
+    \n      ],\n      \"Resource\": [\n        \"arn:aws:s3:::thanos-k8s\",\n    \
+    \    \"arn:aws:s3:::thanos-k8s/*\"\n      ]\n    }\n  ]\n}\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rustfs-policy-loki-k8s
+  namespace: rustfs
+data:
+  policy.json: "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n   \
+    \   \"Effect\": \"Allow\",\n      \"Action\": [\n        \"s3:GetBucketLocation\"\
+    ,\n        \"s3:ListBucket\",\n        \"s3:ListBucketMultipartUploads\",\n  \
+    \      \"s3:GetObject\",\n        \"s3:PutObject\",\n        \"s3:DeleteObject\"\
+    ,\n        \"s3:AbortMultipartUpload\",\n        \"s3:ListMultipartUploadParts\"\
+    \n      ],\n      \"Resource\": [\n        \"arn:aws:s3:::loki-k8s\",\n      \
+    \  \"arn:aws:s3:::loki-k8s/*\"\n      ]\n    }\n  ]\n}\n"
+---
+apiVersion: rustfs.com/v1alpha1
+kind: Tenant
+metadata:
+  name: rustfs
+  namespace: rustfs
+spec:
+  image: rustfs/rustfs:1.0.6
+  credsSecret:
+    name: rustfs-root-creds
+  env:
+  - name: RUSTFS_OBS_ENDPOINT
+    value: http://alloy-cluster.monitoring.svc.cluster.local:4318
+  pools:
+  - name: pool-0
+    servers: 1
+    persistence:
+      volumesPerServer: 1
+      volumeClaimTemplate:
+        accessModes:
+        - ReadWriteOnce
+        storageClassName: ceph-rbd
+        resources:
+          requests:
+            storage: 1Ti
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+      limits:
+        memory: 4Gi
+  policies:
+  - name: thanos-k8s-rw
+    document:
+      configMapKeyRef:
+        name: rustfs-policy-thanos-k8s
+        key: policy.json
+  - name: loki-k8s-rw
+    document:
+      configMapKeyRef:
+        name: rustfs-policy-loki-k8s
+        key: policy.json
+  users:
+  - name: thanos
+    credsSecret:
+      name: rustfs-user-thanos
+    policies:
+    - thanos-k8s-rw
+  - name: loki
+    credsSecret:
+      name: rustfs-user-loki
+    policies:
+    - loki-k8s-rw
+  buckets:
+  - name: thanos-k8s
+  - name: loki-k8s

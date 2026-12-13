@@ -1,0 +1,222 @@
+# Grafana Alloy v1.22 (chart 1.16.0) as a DaemonSet on cluster nodes.
+# Pipelines:
+#   1 pod logs        /var/log/pods            -> Loki (namespace, pod, container, app, node)
+#   2 system logs     journald (kubelet, containerd, etcd, kernel) -> Loki
+#   3 node metrics    built-in node exporter (+ systemd, processes, tcpstat, interrupts)
+#                     -> scraped by Prometheus (PodMonitor node-exporter)
+#   6 audit logs      auditd and Kubernetes API audit logs -> Loki
+# Read positions are kept on the host (/var/lib/alloy) so restarts don't resend logs.
+alloy:
+  stabilityLevel: generally-available
+  storagePath: /var/lib/alloy/data
+  extraEnv:
+    - name: NODE_NAME
+      valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+  # Root is needed to read /var/log/audit/audit.log (0640 root:adm) and the journal.
+  securityContext:
+    runAsUser: 0
+    privileged: false
+  mounts:
+    varlog: true            # /var/log: pod logs, journal, audit log
+    extra:
+      - {name: proc, mountPath: /host/proc, readOnly: true}
+      - {name: sys, mountPath: /host/sys, readOnly: true}
+      - {name: rootfs, mountPath: /host/root, readOnly: true, mountPropagation: HostToContainer}
+      - {name: udev, mountPath: /run/udev, readOnly: true}   # disk details for the node exporter
+      # systemd collector: as root it uses systemd's private socket /run/systemd/private (fixed path).
+      - {name: systemd, mountPath: /run/systemd, readOnly: true}
+      - {name: alloy-data, mountPath: /var/lib/alloy}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  configMap:
+    content: |
+      logging {
+        level  = "info"
+        format = "logfmt"
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+        }
+        external_labels = { cluster = "example-cluster" }
+      }
+
+      // 1. Pod logs: files of the pods on this node (no API load per log line).
+      discovery.kubernetes "pods" {
+        role = "pod"
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + sys.env("NODE_NAME")
+        }
+      }
+
+      discovery.relabel "pod_logs" {
+        targets = discovery.kubernetes.pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name", "__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_label_k8s_app"]
+          separator     = ";"
+          regex         = "^;*([^;]+).*$"
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_node_name"]
+          target_label  = "node"
+        }
+        rule {
+          target_label = "job"
+          replacement  = "kubernetes-pods"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+          separator     = "/"
+          target_label  = "__path__"
+          replacement   = "/var/log/pods/*$1/*.log"
+        }
+      }
+
+      local.file_match "pods" {
+        path_targets = discovery.relabel.pod_logs.output
+      }
+
+      loki.source.file "pods" {
+        targets    = local.file_match.pods.targets
+        forward_to = [loki.process.pods.receiver]
+      }
+
+      loki.process "pods" {
+        stage.cri {}
+        stage.label_drop {
+          values = ["filename"]
+        }
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // 2. System logs from journald: Kubernetes services and the kernel.
+      loki.relabel "journal" {
+        forward_to = []
+        // Keep only kubelet, containerd and etcd, plus kernel messages.
+        rule {
+          source_labels = ["__journal__systemd_unit", "__journal__transport"]
+          separator     = ";"
+          regex         = "(kubelet|containerd|etcd)\\.service;.*|.*;kernel"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__journal__systemd_unit"]
+          target_label  = "unit"
+        }
+        rule {
+          source_labels = ["__journal_priority_keyword"]
+          target_label  = "level"
+        }
+        rule {
+          source_labels = ["__journal__transport"]
+          target_label  = "transport"
+        }
+      }
+
+      loki.source.journal "journal" {
+        path          = "/var/log/journal"
+        max_age       = "12h"
+        relabel_rules = loki.relabel.journal.rules
+        labels        = { job = "systemd-journal", node = sys.env("NODE_NAME") }
+        forward_to    = [loki.write.default.receiver]
+      }
+
+      // 3. Node metrics (node exporter), scraped by Prometheus through this pod
+      //    (PodMonitor node-exporter adds job, instance, node and role).
+      prometheus.exporter.unix "node" {
+        procfs_path = "/host/proc"
+        sysfs_path  = "/host/sys"
+        rootfs_path = "/host/root"
+        // Off by default in node_exporter:
+        //   systemd    unit state (failed units), restarts   -> /run/systemd mounted below
+        //   processes  process/thread counts and states, PID limits
+        //   tcpstat    TCP connections by state
+        //   interrupts per-CPU interrupt counters (about 400 series per node)
+        enable_collectors  = ["systemd", "processes", "tcpstat", "interrupts"]
+        // Hardware or filesystems these VMs don't have, or too many series.
+        disable_collectors = ["arp", "bcache", "bcachefs", "bonding", "btrfs", "edac", "fibrechannel",
+                              "infiniband", "ipvs", "nfs", "nfsd", "nvme", "powersupplyclass",
+                              "tapestats", "thermal_zone", "xfs", "zfs"]
+        filesystem {
+          mount_points_exclude = "^/(dev|proc|sys|run|etc|var/lib/kubelet/.+|var/lib/containerd/.+|run/containerd/.+)($|/)"
+          fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs|erofs)$"
+        }
+        // Pod interfaces (lxc*), Cilium, kube-proxy IPVS, NodeLocal DNS and loopback.
+        netclass {
+          ignored_devices = "^(lxc.*|cilium_.*|veth.*|kube-ipvs0|nodelocaldns|lo)$"
+        }
+        netdev {
+          device_exclude = "^(lxc.*|cilium_.*|veth.*|kube-ipvs0|nodelocaldns|lo)$"
+        }
+        systemd {
+          unit_include    = ".+\\.service"
+          enable_restarts = true
+        }
+      }
+
+      // 6. auditd log: one stream per node, labelled by record type and rule key.
+      local.file_match "audit" {
+        path_targets = [{"__path__" = "/var/log/audit/audit.log", "job" = "auditd", "node" = sys.env("NODE_NAME")}]
+      }
+
+      loki.source.file "audit" {
+        targets    = local.file_match.audit.targets
+        forward_to = [loki.process.audit.receiver]
+      }
+
+      loki.process "audit" {
+        stage.regex {
+          expression = "^type=(?P<type>[A-Z_]+) "
+        }
+        stage.regex {
+          expression = "key=\"(?P<key>[^\"]+)\""
+        }
+        stage.labels {
+          values = { type = "", key = "" }
+        }
+        stage.label_drop {
+          values = ["filename"]
+        }
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // API server audit log: host path corresponding to Kubespray's audit mount.
+      local.file_match "kubernetes_audit" {
+        path_targets = [{"__path__" = "/var/log/kubernetes/audit/kube-apiserver-audit.log", "job" = "kubernetes-audit", "node" = sys.env("NODE_NAME")}]
+      }
+
+      loki.source.file "kubernetes_audit" {
+        targets = local.file_match.kubernetes_audit.targets
+        forward_to = [loki.write.default.receiver]
+      }
+
+controller:
+  type: daemonset
+  hostNetwork: true          # node exporter must see the host's network interfaces
+  dnsPolicy: ClusterFirstWithHostNet
+  tolerations:
+    - operator: Exists       # all eligible nodes
+  volumes:
+    extra:
+      - {name: proc, hostPath: {path: /proc}}
+      - {name: sys, hostPath: {path: /sys}}
+      - {name: rootfs, hostPath: {path: /}}
+      - {name: udev, hostPath: {path: /run/udev}}
+      - {name: systemd, hostPath: {path: /run/systemd}}
+      - {name: alloy-data, hostPath: {path: /var/lib/alloy, type: DirectoryOrCreate}}

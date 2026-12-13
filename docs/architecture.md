@@ -18,7 +18,9 @@ flowchart TB
             etcd[("etcd — 3 members")]
         end
         subgraph services["Cluster services"]
-            cilium["Cilium CNI"]
+            cilium["Cilium CNI + Hubble"]
+            audit["Kubernetes API audit + node auditd"]
+            renew["kubeadm certificate renewal timers"]
             dns["CoreDNS + NodeLocal DNS"]
             proxy["kube-proxy"]
             metrics["Metrics Server"]
@@ -34,7 +36,10 @@ flowchart TB
             issuer["Issuer or ClusterIssuer"]
             tls["TLS Secret"]
             longhorn["Longhorn + StorageClass"]
-            csi["Ceph-CSI Operator + CephFS driver"]
+            rbd["Ceph RBD StorageClass"]
+            obs["Prometheus + Thanos + Loki + Alloy"]
+            rustfs["RustFS S3 backend"]
+            csi["Ceph-CSI Operator + CephFS / RBD drivers"]
             cephsc["CephFS StorageClass + Secret"]
         end
     end
@@ -46,6 +51,10 @@ flowchart TB
     api --> etcd
     controllers --> api
     runtime --> api
+    api --> audit
+    renew --> cp
+    audit --> obs
+    cilium --> obs
     cilium --- runtime
     dns --- apps
     proxy --- apps
@@ -59,6 +68,10 @@ flowchart TB
     cert -->|"creates / renews"| tls
     traefik -->|"uses"| tls
     apps -->|"PVC"| longhorn
+    apps -->|"PVC"| rbd
+    rbd --> csi
+    obs --> rustfs
+    rustfs -->|"PVC"| rbd
     apps -->|"PVC"| cephsc
     cephsc --> csi
     csi -->|"network + CephX"| ceph
