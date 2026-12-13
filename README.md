@@ -34,7 +34,7 @@ The Helm installer places a checksum-verified binary in `~/.local/bin` (add it t
 
 ## Optional components
 
-See [deployments/README.md](deployments/README.md) for cert-manager, Traefik, CephFS, Ceph RBD, Longhorn, RustFS and monitoring.
+See [deployments/README.md](deployments/README.md) for cert-manager, Traefik, CephFS, Ceph RBD, Longhorn, RustFS, monitoring and Velero.
 
 ## Cluster features
 

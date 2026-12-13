@@ -62,3 +62,5 @@ For an existing external CephFS filesystem, see [CephFS setup](cephfs/README.md)
 Optional: [Ceph RBD](ceph-rbd/README.md), [Ceph preparation](ceph/README.md), [RustFS](rustfs/README.md) and [monitoring](monitoring/README.md).
 
 For internal-only certificates, `cert-manager/internal-ca.example.yaml` is an optional example. Review it before applying. Back up the CA Secret and private key in an encrypted, access-controlled location outside the cluster and test restoration; clients must explicitly trust the CA certificate. Do not commit the Secret.
+
+For optional Kubernetes resource and volume backups, see [Velero](velero/README.md).
