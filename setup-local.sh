@@ -2,19 +2,19 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if ! command -v python3 >/dev/null; then
-  echo 'Python 3 is required to create the virtual environment.' >&2
+uv_bin=$(command -v uv || true)
+if [[ -z $uv_bin && -x $HOME/.local/bin/uv ]]; then
+  uv_bin=$HOME/.local/bin/uv
+fi
+if [[ -z $uv_bin ]]; then
+  echo 'Install uv: https://docs.astral.sh/uv/getting-started/installation/' >&2
   exit 1
 fi
 if [[ ! -f vendor/kubespray/requirements.txt ]]; then
-  echo 'Initializing the Kubespray submodule...'
   git submodule update --init --recursive
-  if [[ ! -f vendor/kubespray/requirements.txt ]]; then
-    echo 'Could not find vendor/kubespray/requirements.txt.' >&2
-    exit 1
-  fi
 fi
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r vendor/kubespray/requirements.txt
-printf '\nEnvironment ready. Activate it with: source .venv/bin/activate\n'
+[[ -f vendor/kubespray/requirements.txt ]] || { echo 'Kubespray submodule is missing.' >&2; exit 1; }
+
+"$uv_bin" venv --clear --python 3.13 .venv
+"$uv_bin" pip install --python .venv/bin/python -r vendor/kubespray/requirements.txt
+printf '\nEnvironment ready: %s\n' "$(.venv/bin/python --version)"

@@ -1,0 +1,45 @@
+alloy:
+  stabilityLevel: generally-available
+  clustering:
+    enabled: true
+  extraPorts:
+  - name: otlp-grpc
+    port: 4317
+    targetPort: 4317
+    protocol: TCP
+  - name: otlp-http
+    port: 4318
+    targetPort: 4318
+    protocol: TCP
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  configMap:
+    content: "logging {\n  level  = \"info\"\n  format = \"logfmt\"\n}\n\nloki.write\
+      \ \"default\" {\n  endpoint {\n    url = \"http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push\"\
+      \n  }\n  external_labels = { cluster = \"example-cluster\" }\n}\n\n// 4. Kubernetes\
+      \ events, labelled with the namespace of the involved object.\nloki.source.kubernetes_events\
+      \ \"events\" {\n  job_name   = \"kubernetes-events\"\n  log_format = \"logfmt\"\
+      \n  clustering {\n    enabled = true\n  }\n  forward_to = [loki.process.events.receiver]\n\
+      }\n\nloki.process \"events\" {\n  // Events about cluster-scoped objects (nodes,\
+      \ PVs...) have no namespace.\n  stage.match {\n    selector = \"{namespace=\\\
+      \"\\\"}\"\n    stage.static_labels {\n      values = { namespace = \"cluster\"\
+      \ }\n    }\n  }\n  forward_to = [loki.write.default.receiver]\n}\n\n// 5. OTLP\
+      \ receiver (RustFS metrics) -> Prometheus format -> both Prometheus replicas.\n\
+      otelcol.receiver.otlp \"default\" {\n  grpc {\n    endpoint = \"0.0.0.0:4317\"\
+      \n  }\n  http {\n    endpoint = \"0.0.0.0:4318\"\n  }\n  output {\n    metrics\
+      \ = [otelcol.processor.memory_limiter.default.input]\n  }\n}\n\notelcol.processor.memory_limiter\
+      \ \"default\" {\n  check_interval = \"1s\"\n  limit          = \"400MiB\"\n\
+      \  output {\n    metrics = [otelcol.processor.batch.default.input]\n  }\n}\n\
+      \notelcol.processor.batch \"default\" {\n  output {\n    metrics = [otelcol.exporter.prometheus.default.input]\n\
+      \  }\n}\n\notelcol.exporter.prometheus \"default\" {\n  forward_to = [prometheus.remote_write.prometheus.receiver]\n\
+      }\n\n// Each Prometheus replica keeps a full copy, so Thanos can deduplicate.\n\
+      prometheus.remote_write \"prometheus\" {\n  endpoint {\n    url = \"http://prometheus-kps-kube-prometheus-stack-prometheus-0.prometheus-operated.monitoring.svc.cluster.local:9090/api/v1/write\"\
+      \n  }\n  endpoint {\n    url = \"http://prometheus-kps-kube-prometheus-stack-prometheus-1.prometheus-operated.monitoring.svc.cluster.local:9090/api/v1/write\"\
+      \n  }\n}\n"
+controller:
+  type: deployment
+  replicas: 2

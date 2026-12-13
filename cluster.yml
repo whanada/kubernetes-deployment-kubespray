@@ -9,7 +9,7 @@
   roles:
     - { role: pre/icmp } 
     - { role: pre/nodes }
-    - { role: pre/vip, when: action_runner == 'install' }
+    - { role: pre/audit }
 
 #---------------
 # Install K8S
@@ -17,6 +17,37 @@
 - name: Install Kubernetes
   vars: &kubespray_vars
     kube_version: "{{ kubernetes_version }}"
+    kube_owner: root
+    kubernetes_audit: true
+    # Separate each control plane timer by one hour to reduce simultaneous restarts.
+    auto_renew_certificates: true
+    auto_renew_certificates_systemd_calendar: "Mon *-*-1,2,3,4,5,6,7 {{ '%02d' | format(3 + (groups['kube_control_plane'].index(inventory_hostname) % 20)) }}:00:00"
+    cilium_enable_hubble: true
+    cilium_enable_hubble_ui: true
+    cilium_hubble_install: true
+    cilium_hubble_tls_generate: true
+    cilium_enable_prometheus: true
+    cilium_enable_hubble_metrics: true
+    cilium_hubble_metrics:
+      - dns
+      - drop
+      - flow
+      - flows-to-world
+      - httpV2
+      - icmp
+      - port-distribution
+      - tcp
+      - sctp
+    cilium_extra_values:
+      operator:
+        prometheus:
+          enabled: true
+      hubble:
+        relay:
+          prometheus:
+            enabled: true
+        metrics:
+          enableOpenMetrics: true
     apiserver_loadbalancer_domain_name: "{{ dns_loadbalancer }}"
     loadbalancer_apiserver:
       address: "{{ vip }}"
@@ -29,6 +60,7 @@
     kube_proxy_strict_arp: true
     kube_vip_enabled: true
     kube_vip_address: "{{ vip }}"
+    kube_vip_interface: "{{ iface }}"
     kube_vip_arp_enabled: true
     kube_vip_controlplane_enabled: true
     kube_vip_lb_enable: true
@@ -78,7 +110,4 @@
   become: true
   roles:
     - { role: pos/change-label, when: 
-              (action_runner == 'install' or action_runner == 'addmember') }
-
-    - { role: pos/helm, when:
               (action_runner == 'install' or action_runner == 'addmember') }

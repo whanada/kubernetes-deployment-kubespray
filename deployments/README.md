@@ -58,3 +58,7 @@ spec:
 For a namespaced Issuer, use `cert-manager.io/issuer` instead and create the Issuer in the application's namespace. cert-manager creates the challenge and TLS Secret; Traefik routes the HTTP challenge and serves the resulting certificate. Do not configure Traefik's built-in ACME resolver for the same certificates.
 
 For an existing external CephFS filesystem, see [CephFS setup](cephfs/README.md).
+
+Optional: [Ceph RBD](ceph-rbd/README.md), [Ceph preparation](ceph/README.md), [RustFS](rustfs/README.md) and [monitoring](monitoring/README.md).
+
+For internal-only certificates, `cert-manager/internal-ca.example.yaml` is an optional example. Review it before applying. Back up the CA Secret and private key in an encrypted, access-controlled location outside the cluster and test restoration; clients must explicitly trust the CA certificate. Do not commit the Secret.
